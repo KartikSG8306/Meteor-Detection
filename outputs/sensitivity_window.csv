@@ -1,0 +1,6 @@
+Baseline_Window_Readings,Meteors_Detected,Robust_Sigma_dB
+25,662,1.023
+50,580,1.045
+100,526,1.06
+200,507,1.067
+500,489,1.082

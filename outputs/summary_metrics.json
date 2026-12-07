@@ -1,0 +1,38 @@
+{
+  "inspection": {
+    "rows": 324148,
+    "columns": 5,
+    "missing_values": 0,
+    "duplicate_rows": 135,
+    "constant_columns": {
+      "Frequency": 103300,
+      "Bandwidth": 16000
+    },
+    "hourly_wraps": 5,
+    "duration_min": 312.96,
+    "sampling_rate_hz": 17.26,
+    "raw_level_mean": -19.97,
+    "raw_level_std": 1.8,
+    "noise_before_70m": -41.98,
+    "noise_after_70m": -45.55
+  },
+  "detection": {
+    "window_size": 100,
+    "k": 4.0,
+    "distance": 20,
+    "drop_duplicates": false,
+    "records_used": 324148,
+    "meteors_detected": 526,
+    "rate_per_hour": 100.843,
+    "mad_db": 0.715,
+    "robust_std_db": 1.0601,
+    "threshold_db": 4.2402,
+    "raw_std_db": 1.7962,
+    "residual_std_db": 1.1378,
+    "peak_min_db": 4.245,
+    "peak_median_db": 4.6625,
+    "peak_mean_db": 4.8881,
+    "peak_max_db": 8.44,
+    "median_duration_sec": 0.1
+  }
+}
