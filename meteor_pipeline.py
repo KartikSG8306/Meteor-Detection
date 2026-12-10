@@ -158,6 +158,7 @@ def run_detection_pipeline(
             "Duration_Sec": duration_sec,
         }
     )
+    events_df["Inter_Arrival_Sec"] = events_df["Elapsed_Sec"].diff()
 
     duration_min = float(work_df["t_min"].iloc[-1])
     duration_hr = duration_min / 60.0 if duration_min > 0 else 1.0
@@ -282,13 +283,113 @@ def run_sensitivity_analysis(
     }
 
 
+def _summarize_corr_pairs(pearson_df: pd.DataFrame, spearman_df: pd.DataFrame) -> pd.DataFrame:
+    """Extract unique variable pairs ranked by absolute Pearson correlation."""
+    cols = list(pearson_df.columns)
+    rows = []
+    for i in range(len(cols)):
+        for j in range(i + 1, len(cols)):
+            c1, c2 = cols[i], cols[j]
+            r_val = float(pearson_df.loc[c1, c2])
+            rho_val = float(spearman_df.loc[c1, c2])
+            abs_r = abs(r_val)
+            if abs_r >= 0.7:
+                strength = "Strong"
+            elif abs_r >= 0.4:
+                strength = "Moderate"
+            elif abs_r >= 0.2:
+                strength = "Weak"
+            else:
+                strength = "Negligible / Orthogonal"
+            direction = "Positive" if r_val > 0.05 else ("Negative" if r_val < -0.05 else "Uncorrelated")
+            rows.append(
+                {
+                    "Variable_A": c1,
+                    "Variable_B": c2,
+                    "Pearson_r": round(r_val, 3),
+                    "Spearman_rho": round(rho_val, 3),
+                    "Strength": strength,
+                    "Direction": direction,
+                }
+            )
+    out = pd.DataFrame(rows)
+    if not out.empty:
+        out = out.reindex(out["Pearson_r"].abs().sort_values(ascending=False).index).reset_index(drop=True)
+    return out
+
+
+def compute_correlations(result: dict[str, Any], bin_minutes: float = 5.0) -> dict[str, Any]:
+    """Compute Pearson & Spearman correlation matrices across full signal, events, and binned rates."""
+    work_df = result["df"]
+    full_frame = pd.DataFrame(
+        {
+            "Elapsed_Min": work_df["t_min"],
+            "Level_dB": work_df["Level"],
+            "Noise_dB": work_df["Noise"],
+            "Baseline_dB": result["baseline"],
+            "Residual_dB": result["residual"],
+            "SNR_Approx_dB": work_df["Level"] - work_df["Noise"],
+        }
+    )
+    full_pearson = full_frame.corr(method="pearson")
+    full_spearman = full_frame.corr(method="spearman")
+
+    events_df = result["events_df"]
+    event_cols = [
+        "Elapsed_Min",
+        "Level_dB",
+        "Baseline_dB",
+        "Height_Above_Baseline_dB",
+        "Noise_dB",
+        "SNR_Approx_dB",
+        "Duration_Sec",
+        "Inter_Arrival_Sec",
+    ]
+    ev_sub = events_df[event_cols] if len(events_df) > 1 else pd.DataFrame(columns=event_cols)
+    events_pearson = ev_sub.corr(method="pearson")
+    events_spearman = ev_sub.corr(method="spearman")
+
+    # 5-minute binned correlation (does meteor rate relate to noise floor or baseline drift?)
+    duration_min = float(work_df["t_min"].iloc[-1])
+    edges = np.arange(0.0, duration_min + bin_minutes, bin_minutes)
+    if len(edges) < 2:
+        edges = np.array([0.0, max(duration_min, bin_minutes)])
+    full_frame["Bin"] = pd.cut(full_frame["Elapsed_Min"], bins=edges, include_lowest=True)
+    binned_env = (
+        full_frame.groupby("Bin", observed=False)
+        .agg(
+            Bin_Center_Min=("Elapsed_Min", "mean"),
+            Mean_Level_dB=("Level_dB", "mean"),
+            Mean_Noise_dB=("Noise_dB", "mean"),
+            Mean_Baseline_dB=("Baseline_dB", "mean"),
+        )
+        .reset_index(drop=True)
+    )
+    rate_df = compute_binned_rate(events_df, duration_min, bin_minutes=bin_minutes)
+    binned_df = pd.concat([rate_df[["Meteors"]], binned_env], axis=1).dropna()
+    binned_pearson = binned_df.corr(method="pearson")
+
+    return {
+        "full_frame": full_frame.drop(columns=["Bin"]),
+        "full_pearson": full_pearson,
+        "full_spearman": full_spearman,
+        "events_pearson": events_pearson,
+        "events_spearman": events_spearman,
+        "binned_df": binned_df,
+        "binned_pearson": binned_pearson,
+        "ranked_full_pairs": _summarize_corr_pairs(full_pearson, full_spearman),
+        "ranked_event_pairs": _summarize_corr_pairs(events_pearson, events_spearman),
+    }
+
+
 def save_analysis_outputs(
     inspection: InspectionSummary,
     result: dict[str, Any],
     sensitivity: dict[str, pd.DataFrame],
     output_dir: str,
+    correlations: dict[str, Any] | None = None,
 ) -> dict[str, str]:
-    """Persist detected meteor events, sensitivity tables, and summary metrics."""
+    """Persist detected meteor events, sensitivity tables, correlations, and summary metrics."""
     os.makedirs(output_dir, exist_ok=True)
 
     events_path = os.path.join(output_dir, "detected_meteors.csv")
@@ -301,6 +402,22 @@ def save_analysis_outputs(
     sensitivity["threshold_k"].to_csv(sens_k_path, index=False)
     sensitivity["distance"].to_csv(sens_d_path, index=False)
     sensitivity["window"].to_csv(sens_w_path, index=False)
+
+    saved = {
+        "events_csv": events_path,
+        "sensitivity_k_csv": sens_k_path,
+        "sensitivity_distance_csv": sens_d_path,
+        "sensitivity_window_csv": sens_w_path,
+        "summary_json": summary_path,
+    }
+
+    if correlations is not None:
+        corr_full_path = os.path.join(output_dir, "correlation_full.csv")
+        corr_events_path = os.path.join(output_dir, "correlation_events.csv")
+        correlations["full_pearson"].round(4).to_csv(corr_full_path)
+        correlations["events_pearson"].round(4).to_csv(corr_events_path)
+        saved["correlation_full_csv"] = corr_full_path
+        saved["correlation_events_csv"] = corr_events_path
 
     payload = {
         "inspection": {
@@ -325,10 +442,4 @@ def save_analysis_outputs(
     with open(summary_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)
 
-    return {
-        "events_csv": events_path,
-        "sensitivity_k_csv": sens_k_path,
-        "sensitivity_distance_csv": sens_d_path,
-        "sensitivity_window_csv": sens_w_path,
-        "summary_json": summary_path,
-    }
+    return saved

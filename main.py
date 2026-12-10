@@ -7,6 +7,7 @@ import os
 
 from meteor_pipeline import (
     compute_binned_rate,
+    compute_correlations,
     load_and_reconstruct_time,
     run_detection_pipeline,
     run_sensitivity_analysis,
@@ -99,9 +100,20 @@ def detect_meteors(
     print("\n-- Effect of Rolling-Median Window Size --")
     print(sensitivity["window"].to_string(index=False))
 
+    correlations = compute_correlations(result, bin_minutes=5.0)
+    print("\n" + "=" * 56)
+    print("CORRELATION ANALYSIS (TOP FULL-SIGNAL & EVENT PAIRS)")
+    print("=" * 56)
+    print("\n-- Full Signal Recording (324,148 readings) --")
+    print(correlations["ranked_full_pairs"].head(6).to_string(index=False))
+    print("\n-- Detected Meteor Events --")
+    print(correlations["ranked_event_pairs"].head(6).to_string(index=False))
+
     base_out = output_dir or os.path.join(os.path.dirname(os.path.abspath(file_path)), "outputs")
     if save_outputs:
-        saved_files = save_analysis_outputs(inspection, result, sensitivity, base_out)
+        saved_files = save_analysis_outputs(
+            inspection, result, sensitivity, base_out, correlations=correlations
+        )
         print(f"\nSaved tabular/JSON outputs to: {base_out}")
         for name, path in saved_files.items():
             print(f"  - {name}: {os.path.basename(path)}")
@@ -109,7 +121,9 @@ def detect_meteors(
     if generate_plots:
         rate_df = compute_binned_rate(result["events_df"], inspection.duration_min, bin_minutes=5.0)
         fig_dir = os.path.join(base_out, "figures")
-        saved_figs = generate_all_report_figures(result, rate_df, sensitivity, fig_dir)
+        saved_figs = generate_all_report_figures(
+            result, rate_df, sensitivity, fig_dir, correlations=correlations
+        )
         print(f"\nGenerated {len(saved_figs)} report figures in: {fig_dir}")
 
     return int(m["meteors_detected"])
